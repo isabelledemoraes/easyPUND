@@ -171,9 +171,9 @@ Rules: every dataset carries `unit` attrs where physical; `/raw` must exist even
 
 ## 10. Open questions
 
-1. **Exact scope model** (user confirming Monday) → decides whether PyMeasure's Tek drivers fit or a new driver is needed; M3 has a checkpoint.
+1. **Exact scope model** (user confirming Monday) → decides whether PyMeasure's Tek drivers fit or a new driver is needed; M3 has a checkpoint => After checking, the oscilloscope model is a Tektronix MSO44 which is not implemented in pymeasure. Two options possible: re-implement an instrument in pymeasure to offer full control of that oscilloscope, or use tektronix python libraries, i.e. tm_devices+tm_data_types or TekHSI.
 2. 50 Ω resistor power rating (default assumed 0.5 W for safety validation).
-3. Sense amplifier model and its gain setting (fixed or programmable? affects metadata and possibly a driver).
+3. Sense amplifier model and its gain setting (fixed or programmable? affects metadata and possibly a driver). -> The amplifier is still getting built but we target roughly a x100 transimpedance amplifier gain.
 4. Probe types/attenuation factors in use.
 5. Expected voltage/pulse-width ranges (drives scope defaults and AWG sample-rate decisions).
 6. Required sample voltage vs. 81150A output limits (amplitude is specified into 50 Ω; with the 50 Ω sense resistor in series, the field across the sample depends on the sample impedance) → decides whether a voltage amplifier becomes necessary later; safety-limit defaults depend on it.
