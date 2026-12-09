@@ -214,3 +214,33 @@ def test_session_requires_addresses(cfg):
     cfg.instruments.simulate = False
     with pytest.raises(InstrumentError, match="addresses"):
         InstrumentSession().connect(cfg)
+
+
+def test_save_failure_reported_and_partial_file_recoverable(cfg, session, monkeypatch):
+    from easypund.storage.hdf5 import RunWriter, recover_partial
+
+    def disk_full(self, *a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(RunWriter, "finish", disk_full)
+    r = run(cfg, session)
+    assert r.status == "error" and "saving failed" in r.error and "No space" in r.error
+    assert outputs_off(session)
+    assert r.h5_path is None
+    # the raw data is still on disk in the .part file and can be closed out afterwards
+    path = recover_partial(r.run_dir)
+    assert validate_run(path) == []
+    rd = read_run(path)
+    assert rd.run["status"] == "error" and set(rd.raw) == {1, 2}
+
+
+def test_unwritable_output_dir_touches_no_hardware(cfg, session, tmp_path):
+    blocker = tmp_path / "not_a_dir"
+    blocker.write_text("x")
+    cfg.output_dir = str(blocker / "runs")
+    before = len(session.bench.awg.history)
+    r = run(cfg, session)
+    assert r.status == "error"
+    assert State.CONFIG_AWG not in r.states
+    new = session.bench.awg.history[before:]
+    assert all("OUTP" in c and c.rstrip().endswith("0") or "?" in c for c in new), new

@@ -239,7 +239,7 @@ class PundRun:
                     result.h5_path = self.writer.finish(
                         status, result.error, result.abort_state, self.events
                     )
-                except Exception as exc:  # pragma: no cover - disk full etc.
+                except Exception as exc:  # disk full, file locked, ...
                     log.exception("could not finish the run file")
                     result.error = (
                         result.error + "; " if result.error else ""
