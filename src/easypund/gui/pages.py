@@ -12,7 +12,6 @@ from easypund.config import AppConfig
 from easypund.gui.forms import ChannelTable, DataclassForm
 from easypund.instrument.discovery import Discovery
 from easypund.storage.hdf5 import list_runs, read_run, validate_run
-from easypund.units import format_quantity
 from easypund.validation import ValidationReport, validate
 
 log = logging.getLogger(__name__)
@@ -562,26 +561,3 @@ class DataPage(QtWidgets.QWidget):
                         labelOpts={"position": 0.9},
                     )
                 )
-
-
-def summary_text(cfg: AppConfig, rep: ValidationReport) -> str:
-    """Human-readable summary for the first-run confirmation dialog."""
-    est = rep.estimate
-    w = cfg.waveform
-    lines = [
-        f"Sample: {cfg.metadata.sample_id}",
-        f"AWG levels programmed: {w.high_level_v:+g} V / {w.low_level_v:+g} V into "
-        f"{format_quantity(cfg.calibration.awg_output_load_ohm)}Ω",
-    ]
-    if est:
-        vmax = max(abs(est.open_circuit_high_v), abs(est.open_circuit_low_v))
-        lines += [
-            f"Voltage at a charged sample: up to {vmax:.3g} V "
-            f"(limit {cfg.safety.max_abs_voltage_v:g} V)",
-            f"Pulse width {format_quantity(w.pulse_width_s)}s, duty cycle {est.duty_cycle:.2f}",
-            f"Expected peak current {format_quantity(est.peak_current_a)}A, "
-            f"R_sense peak power {format_quantity(est.peak_resistor_power_w)}W "
-            f"(rating {cfg.safety.max_resistor_power_w:g} W)",
-        ]
-    lines += [f"Warnings: {len(rep.warnings)}"] + [f"  • {x.message}" for x in rep.warnings]
-    return "\n".join(lines)

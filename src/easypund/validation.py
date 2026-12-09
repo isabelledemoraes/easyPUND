@@ -23,6 +23,7 @@ from typing import Literal
 
 from easypund.config import AppConfig
 from easypund.instrument import limits
+from easypund.units import format_quantity
 from easypund.waveform import DAC_MAX, Waveform, build_waveform, design_points, n_points_for
 
 EPS0 = 8.8541878128e-12
@@ -432,3 +433,26 @@ def validate(cfg: AppConfig) -> ValidationReport:
     if s.timeout_s < est.duration_s:
         rep.add("error", "scope.timeout_s", "shorter than the waveform")
     return rep
+
+
+def summary_text(cfg: AppConfig, rep: ValidationReport) -> str:
+    """Human-readable summary for the first-run confirmation dialog."""
+    est = rep.estimate
+    w = cfg.waveform
+    lines = [
+        f"Sample: {cfg.metadata.sample_id}",
+        f"AWG levels programmed: {w.high_level_v:+g} V / {w.low_level_v:+g} V into "
+        f"{format_quantity(cfg.calibration.awg_output_load_ohm)}Ω",
+    ]
+    if est:
+        vmax = max(abs(est.open_circuit_high_v), abs(est.open_circuit_low_v))
+        lines += [
+            f"Voltage at a charged sample: up to {vmax:.3g} V "
+            f"(limit {cfg.safety.max_abs_voltage_v:g} V)",
+            f"Pulse width {format_quantity(w.pulse_width_s)}s, duty cycle {est.duty_cycle:.2f}",
+            f"Expected peak current {format_quantity(est.peak_current_a)}A, "
+            f"R_sense peak power {format_quantity(est.peak_resistor_power_w)}W "
+            f"(rating {cfg.safety.max_resistor_power_w:g} W)",
+        ]
+    lines += [f"Warnings: {len(rep.warnings)}"] + [f"  • {x.message}" for x in rep.warnings]
+    return "\n".join(lines)

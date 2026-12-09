@@ -10,8 +10,9 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from easypund import __version__
 from easypund.config import AppConfig, default_config_path
 from easypund.engine.session import InstrumentSession
-from easypund.gui.pages import ConfigPage, DataPage, InstrumentsPage, RunPage, summary_text
+from easypund.gui.pages import ConfigPage, DataPage, InstrumentsPage, RunPage
 from easypund.gui.worker import WorkerHost
+from easypund.validation import summary_text
 
 log = logging.getLogger(__name__)
 
