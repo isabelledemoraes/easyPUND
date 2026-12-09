@@ -403,6 +403,7 @@ class RunData:
     derived: dict[str, np.ndarray]
     pulses: list[dict[str, Any]]
     design_points: np.ndarray | None
+    trigger_to_pulse_delay_s: float = 0.0  # /raw/t of the waveform start
 
 
 def read_run(path: str | Path) -> RunData:
@@ -439,7 +440,9 @@ def read_run(path: str | Path) -> RunData:
             json.loads(_plain(f["waveform"].attrs.get("pulses", "[]"))) if "waveform" in f else []
         )
         dp = f["waveform/design_points"][()] if "waveform/design_points" in f else None
-    return RunData(path, attrs, run, t, raw, derived, pulses, dp)
+        key = "config/calibration/trigger_to_pulse_delay_s"
+        delay = float(f[key][()]) if key in f else 0.0
+    return RunData(path, attrs, run, t, raw, derived, pulses, dp, delay)
 
 
 def _resolve(path: str | Path) -> Path:
