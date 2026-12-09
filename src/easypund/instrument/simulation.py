@@ -87,8 +87,18 @@ class SimScpiAdapter(Adapter):
     # ----------------------------------------------------------- adapter interface
     def _write(self, command: str, **kwargs) -> None:
         with self.lock:
+            replies: list[str | bytes] = []
             for part in split_commands(command):
-                self._dispatch(part.encode(), None)
+                reply = self._dispatch(part.encode(), None)
+                if reply is not None:
+                    replies.append(reply)
+            if not replies:
+                return
+            if len(replies) == 1 and isinstance(replies[0], bytes):
+                self._out += replies[0]
+            else:  # compound query: one line, answers separated by ';'
+                text = ";".join(r.decode() if isinstance(r, bytes) else str(r) for r in replies)
+                self._out += (text + "\n").encode()
 
     def _write_bytes(self, content: bytes, **kwargs) -> None:
         with self.lock:
@@ -99,7 +109,9 @@ class SimScpiAdapter(Adapter):
                 start = m.start(2) + 2
                 length = int(content[start : start + ndig])
                 data = content[start + ndig : start + ndig + length]
-                self._dispatch(head, data)
+                reply = self._dispatch(head, data)
+                if reply is not None:
+                    self._out += reply if isinstance(reply, bytes) else (str(reply) + "\n").encode()
             else:
                 self._write(content.decode().strip())
 
@@ -128,17 +140,15 @@ class SimScpiAdapter(Adapter):
         pass
 
     # ----------------------------------------------------------- dispatch
-    def _dispatch(self, raw: bytes, block: bytes | None) -> None:
+    def _dispatch(self, raw: bytes, block: bytes | None) -> str | bytes | None:
         text = raw.decode(errors="replace").strip()
         if not text:
-            return
+            return None
         header, _, args = text.partition(" ")
         header = header.lstrip(":").upper()
         self.history.append(text if block is None else f"{text} <{len(block)} bytes>")
         self._check_faults(header)
-        reply = self.handle(header, args.strip(), block)
-        if reply is not None:
-            self._out += reply if isinstance(reply, bytes) else (str(reply) + "\n").encode()
+        return self.handle(header, args.strip(), block)
 
     def handle(self, header: str, args: str, block: bytes | None) -> str | bytes | None:
         """Common IEEE 488.2 commands + a generic settings store."""
@@ -457,3 +467,368 @@ def make_sim_awg(bench: SimBench | None = None):
     from easypund.instrument.drivers import Keysight81150A
 
     return Keysight81150A(SimAWGAdapter(bench))
+
+
+# ============================================================================== scope
+SCOPE_RATES = sorted({m * 10.0**e for e in range(0, 10) for m in (1, 1.25, 2, 2.5, 3.125, 5, 6.25)})
+SCOPE_MAX_RATE = 6.25e9
+
+
+@dataclass
+class _ScopeChannel:
+    display: bool = False
+    scale: float = 0.1
+    offset: float = 0.0
+    position: float = 0.0
+    coupling: str = "DC"
+    termination: float = 1e6
+    bandwidth: float = 1.5e9
+    exta: float = 1.0
+    trig_level: float = 0.0
+    label: str = ""
+    probe_gain: float = 1.0  # 0.1 simulates an identified 10x probe
+    clipped: bool = False
+    codes: np.ndarray | None = None
+
+
+class SimScopeAdapter(SimScpiAdapter):
+    """Simulated Tektronix MSO44 (the subset of SCPI used by the driver)."""
+
+    idn = SCOPE_IDN
+
+    def __init__(self, bench: SimBench | None = None, **kwargs):
+        super().__init__(bench, **kwargs)
+        self.bench.scope = self
+        self.bench.listeners.append(self.on_shot)
+        self.on_reset()
+
+    def on_reset(self) -> None:
+        self.ch = {n: _ScopeChannel(display=(n == 1)) for n in (1, 2, 3, 4)}
+        self.s = {
+            "HEAD": "1",
+            "VERB": "1",
+            "ACQ:MOD": "SAMPLE",
+            "ACQ:NUMAV": "16",
+            "ACQ:STOPA": "RUNSTOP",
+            "ACQ:FASTA:STATE": "0",
+            "HOR:MODE": "AUTO",
+            "HOR:MODE:MAN:CONFIG": "HORIZONTALSCALE",
+            "HOR:POS": "50",
+            "HOR:DEL:MOD": "0",
+            "HOR:DEL:TIM": "0",
+            "TRIG:A:TYP": "EDGE",
+            "TRIG:A:MOD": "AUTO",
+            "TRIG:A:EDGE:SOU": "CH1",
+            "TRIG:A:EDGE:SLO": "RISE",
+            "TRIG:A:EDGE:COUP": "DC",
+            "TRIG:AUXLEV": "0",
+            "DAT:SOU": "CH1",
+            "DAT:ENC": "RIBINARY",
+            "DAT:WID": "1",
+            "DAT:STAR": "1",
+            "DAT:STOP": "10000",
+        }
+        self.scale = 1e-6
+        self.rate = 1.25e9
+        self.record = 12500
+        self.running = False
+        self.sequence = False
+        self.trig_state = "SAVE"
+        self.numacq = 0
+        self.avg_count = 0
+        self._avg: dict[int, np.ndarray] = {}
+
+    def termination(self, ch: int) -> float:
+        return self.ch[ch].termination
+
+    # ------------------------------------------------------------------ helpers
+    def _bool(self, args: str) -> bool:
+        return args.strip().upper() in ("1", "ON", "RUN")
+
+    def _update_record(self) -> None:
+        divs = 10
+        if self.s["HOR:MODE"].startswith("MAN"):
+            self.record = round(self.scale * divs * self.rate)
+        else:
+            self.record = 12500
+            self.rate = self.record / (self.scale * divs)
+        self.record = max(1000, min(self.record, 62_500_000))
+
+    def _x_zero(self) -> float:
+        duration = self.record / self.rate
+        return -float(self.s["HOR:POS"]) / 100.0 * duration
+
+    def _mode(self) -> str:
+        return self.s["ACQ:MOD"][:3].upper()
+
+    # ------------------------------------------------------------------ dispatch
+    def handle(self, header, args, block):
+        q = header.endswith("?")
+        h = header[:-1] if q else header
+        if h in ("*ESR",) and q:
+            return "16" if self.errors else "0"
+        if h == "ALLEV" and q:
+            if not self.errors:
+                return '0,"No events to report - queue empty"'
+            out = ",".join(self.errors)
+            self.errors.clear()
+            return out
+        if h == "BUSY" and q:
+            return "1" if self.running else "0"
+        if h == "SET" and q:
+            return ";".join(f":{k} {v}" for k, v in self.s.items())
+        if h == "FAC":
+            self.on_reset()
+            return None
+        if h == "CLEAR":
+            for c in self.ch.values():
+                c.codes = None
+            return None
+        if h == "TRIG" and args.upper().startswith("FORC"):
+            self.on_shot(None)
+            return None
+        if h == "TRIG:STATE" and q:
+            return self.trig_state
+        if h == "ACQ:STATE":
+            if q:
+                return "1" if self.running else "0"
+            if self._bool(args):
+                self.running = True
+                self.sequence = self.s["ACQ:STOPA"].upper().startswith("SEQ")
+                self.trig_state = "READY"
+                self.avg_count = 0
+                self._avg = {}
+            else:
+                self.running = False
+                self.trig_state = "SAVE"
+            return None
+        if h == "ACQ:NUMAC" and q:
+            return str(self.numacq)
+        if h == "ACQ:MAXS" and q:
+            return f"{SCOPE_MAX_RATE:.4E}"
+        if h == "HOR:MODE:SCA":
+            if q:
+                return f"{self.scale:.4E}"
+            self.scale = float(args)
+            self._update_record()
+            return None
+        if h == "HOR:MODE:SAMPLER":
+            if q:
+                return f"{self.rate:.4E}"
+            want = min(float(args), SCOPE_MAX_RATE)
+            self.rate = min(SCOPE_RATES, key=lambda r: abs(math.log(r / want)))
+            self._update_record()
+            return None
+        if h == "HOR:MODE:RECO":
+            if q:
+                return str(self.record)
+            self.record = int(float(args))
+            return None
+        if h == "HOR:ACQDURATION" and q:
+            return f"{self.record / self.rate:.4E}"
+        if h == "HOR:DIV" and q:
+            return "10"
+        if h.startswith("WFMO:") and q:
+            return self._preamble_field(h[5:])
+        if h == "CURV" and q:
+            return self._curve()
+        m = re.fullmatch(r"(?:DIS:GLO:)?CH(\d)(?::(.*))?", h)
+        if m:
+            return self._channel(int(m.group(1)), m.group(2) or "", q, args)
+        m = re.fullmatch(r"TRIG:A:LEV:CH(\d)", h)
+        if m:
+            c = self.ch[int(m.group(1))]
+            if q:
+                return f"{c.trig_level:.4E}"
+            c.trig_level = float(args)
+            return None
+        if h in self.s:
+            if q:
+                return self.s[h]
+            self.s[h] = args.strip().strip('"').upper()
+            if h == "HOR:MODE":
+                self._update_record()
+            return None
+        if h in ("HEAD", "VERB", "AUTOS", "SAV:SETU", "REC:SETU"):
+            return None
+        return super().handle(header, args, block)
+
+    def _channel(self, n: int, sub: str, q: bool, args: str):
+        c = self.ch.get(n)
+        if c is None:
+            self.push_error('-114,"Header suffix out of range"')
+            return None
+        sub = sub.upper()
+        num = {
+            "SCA": "scale",
+            "OFFS": "offset",
+            "POS": "position",
+            "DESK": None,
+            "PROBEF:EXTA": "exta",
+            "TER": "termination",
+        }
+        if sub == "STATE":
+            if q:
+                return "1" if c.display else "0"
+            c.display = self._bool(args)
+            return None
+        if sub in num:
+            attr = num[sub]
+            if attr is None:
+                return "0" if q else None
+            if q:
+                return f"{getattr(c, attr):.6E}"
+            val = float(args)
+            if sub == "TER" and val not in (50.0, 1e6):
+                self.push_error('-222,"Data out of range; termination"')
+                return None
+            if sub == "SCA" and not 500e-6 <= val / c.exta <= (10.0 if c.termination > 50 else 1.0):
+                self.push_error('-222,"Data out of range; vertical scale"')
+                return None
+            setattr(c, attr, val)
+            return None
+        if sub == "COUP":
+            if q:
+                return c.coupling
+            c.coupling = args.upper()
+            return None
+        if sub == "BAN":
+            if q:
+                return f"{c.bandwidth:.4E}"
+            c.bandwidth = 1.5e9 if args.upper().startswith("FUL") else float(args)
+            return None
+        if sub == "INV":
+            return "0" if q else None
+        if sub == "PRO:GAIN" and q:
+            return f"{c.probe_gain:.4E}"
+        if sub == "PRO:ID:TYP" and q:
+            return '"No Probe Detected"'
+        if sub == "PRO:UNI" and q:
+            return '"V"'
+        if sub == "LAB:NAM":
+            if q:
+                return f'"{c.label}"'
+            c.label = args.strip('"')
+            return None
+        if sub == "CLIPP" and q:
+            return "1" if c.clipped else "0"
+        self.push_error(f'-113,"Undefined header; CH{n}:{sub}"')
+        return "0" if q else None
+
+    # ------------------------------------------------------------------ acquisition
+    def _source_channel(self) -> int:
+        src = self.s["DAT:SOU"].upper()
+        try:
+            return int(src.replace("CH", ""))
+        except ValueError:
+            return 0
+
+    def _preamble_field(self, f: str) -> str:
+        n = self._source_channel()
+        c = self.ch.get(n)
+        width = int(self.s["DAT:WID"])
+        enc = self.s["DAT:ENC"][:3]
+        start, stop = int(self.s["DAT:STAR"]), min(int(self.s["DAT:STOP"]), self.record)
+        npts = max(0, stop - start + 1) if c is not None and c.codes is not None else 0
+        ymult = (c.scale if c else 1.0) * 10 / (65536 if width == 2 else 256)
+        table = {
+            "BYT_N": str(width),
+            "BN_F": "RI" if enc in ("RIB", "SRI") else "RP",
+            "BYT_O": "LSB" if enc.startswith("S") else "MSB",
+            "NR_P": str(npts),
+            "XIN": f"{1.0 / self.rate:.6E}",
+            "XZE": f"{self._x_zero():.6E}",
+            "PT_O": "0",
+            "YMU": f"{ymult:.6E}",
+            "YOF": "0.0E+0",
+            "YZE": f"{(c.offset if c else 0.0):.6E}",
+            "XUN": '"s"',
+            "YUN": '"V"',
+        }
+        if f not in table:
+            self.push_error(f'-113,"Undefined header; WFMO:{f}"')
+            return "0"
+        return table[f]
+
+    def _curve(self) -> bytes:
+        n = self._source_channel()
+        c = self.ch.get(n)
+        if c is None or c.codes is None:
+            self.push_error('2244,"Source waveform is not active"')
+            return b"#10\n"
+        width = int(self.s["DAT:WID"])
+        enc = self.s["DAT:ENC"][:3]
+        start, stop = int(self.s["DAT:STAR"]), min(int(self.s["DAT:STOP"]), self.record)
+        codes = c.codes[start - 1 : stop]
+        if width == 1:
+            codes = (codes.astype(np.int32) >> 8).astype(np.int16)
+        endian = "<" if enc.startswith("S") else ">"
+        data = codes.astype(f"{endian}i{width}").tobytes()
+        n_s = str(len(data))
+        return f"#{len(n_s)}{n_s}".encode() + data + b"\n"
+
+    def on_shot(self, shot: Shot | None) -> None:
+        """Called by the bench for every AWG shot (``None`` = forced trigger)."""
+        with self.lock:
+            if not self.running:
+                return
+            src = self.s["TRIG:A:EDGE:SOU"].upper()
+            t_trig = 0.0
+            if shot is not None and src.startswith("CH"):
+                ch = int(src[2:])
+                sig_name = self.bench.wiring.get(ch)
+                if sig_name is None:
+                    return
+                y = shot.signals[sig_name] * self.ch[ch].exta
+                lvl = self.ch[ch].trig_level
+                rising = not self.s["TRIG:A:EDGE:SLO"].upper().startswith("FALL")
+                cross = (
+                    np.flatnonzero((y[:-1] < lvl) & (y[1:] >= lvl))
+                    if rising
+                    else np.flatnonzero((y[:-1] > lvl) & (y[1:] <= lvl))
+                )
+                if cross.size == 0:
+                    return  # no trigger on this shot
+                t_trig = float(shot.t[cross[0] + 1])
+            elif shot is not None and not src.startswith("AUX"):
+                return
+            self.trig_state = "TRIGGER"
+            t_rec = self._x_zero() + np.arange(self.record) / self.rate + t_trig
+            self.avg_count += 1
+            for n, c in self.ch.items():
+                if not c.display:
+                    c.codes = None
+                    continue
+                sig_name = self.bench.wiring.get(n)
+                if shot is None or sig_name is None:
+                    v = np.zeros_like(t_rec)
+                else:
+                    v = np.interp(t_rec, shot.t, shot.signals[sig_name], left=0.0, right=0.0)
+                v = v + self.bench.rng.normal(0.0, self.bench.noise_v, v.size)
+                y = v * c.exta
+                if self._mode() == "AVE":
+                    self._avg[n] = self._avg.get(n, 0.0) + y
+                    y = self._avg[n] / self.avg_count
+                codes = np.rint((y - c.offset) / (c.scale * 10) * 65536)
+                c.clipped = bool(np.any(np.abs(codes) > 32767))
+                codes = np.clip(codes, -32768, 32767)
+                if self._mode() == "SAM":
+                    codes = np.rint(codes / 256) * 256
+                    codes = np.clip(codes, -32768, 32512)
+                c.codes = codes.astype(np.int16)
+            needed = int(self.s["ACQ:NUMAV"]) if self._mode() == "AVE" else 1
+            if self.avg_count >= needed:
+                self.numacq += 1
+                if self.sequence:
+                    self.running = False
+                    self.trig_state = "SAVE"
+                else:
+                    self.trig_state = "READY"
+            else:
+                self.trig_state = "READY"
+
+
+def make_sim_scope(bench: SimBench | None = None):
+    from easypund.instrument.drivers import TektronixMSO4
+
+    return TektronixMSO4(SimScopeAdapter(bench))

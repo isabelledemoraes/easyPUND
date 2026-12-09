@@ -166,7 +166,7 @@ def make_adapter(address: str, timeout_ms: int, kind: str, bench: SimBench | Non
         bench = bench or default_bench()
         if kind == "awg":
             return simulation.SimAWGAdapter(bench)
-        return simulation.SimScopeAdapter(bench)  # type: ignore[attr-defined]
+        return simulation.SimScopeAdapter(bench)
     from pymeasure.adapters import VISAAdapter
 
     return VISAAdapter(
@@ -187,8 +187,8 @@ def open_awg(address: str, channel: int = 1, timeout_ms: int = 5000, bench=None,
 
 
 def open_scope(address: str, timeout_ms: int = 5000, bench=None, on_event=None):
-    from easypund.instrument.drivers import TektronixMSO4  # type: ignore[attr-defined]
-    from easypund.instrument.scope import ScopeController  # type: ignore[import-not-found]
+    from easypund.instrument.drivers import TektronixMSO4
+    from easypund.instrument.scope import ScopeController
 
     driver = TektronixMSO4(make_adapter(address, timeout_ms, "scope", bench))
     return ScopeController(driver, address, on_event=on_event)

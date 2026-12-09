@@ -5,5 +5,13 @@ PyMeasure conventions so they can be contributed upstream.
 """
 
 from .keysight81150A import Keysight81150A, Keysight81150AChannel, dac_codes_from_volts
+from .tektronixMSO4 import MSO4Channel, TektronixMSO4, WaveformPreamble
 
-__all__ = ["Keysight81150A", "Keysight81150AChannel", "dac_codes_from_volts"]
+__all__ = [
+    "Keysight81150A",
+    "Keysight81150AChannel",
+    "MSO4Channel",
+    "TektronixMSO4",
+    "WaveformPreamble",
+    "dac_codes_from_volts",
+]
