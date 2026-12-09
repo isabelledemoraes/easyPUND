@@ -56,10 +56,10 @@ terminated in 50 Ω.
 ```python
 from easypund.storage.hdf5 import read_run, validate_run
 
-problems = validate_run("runs/20261209-101500_HZO-12")   # [] if valid
+problems = validate_run("runs/20261209-101500_HZO-12")  # [] if valid
 run = read_run("runs/20261209-101500_HZO-12")
 t, q = run.t, run.derived["charge"]
-for p in run.pulses:            # P, U, N, D windows
+for p in run.pulses:  # P, U, N, D windows
     print(p["label"], p["t_start_s"])
 ```
 

@@ -23,3 +23,41 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run pytest --cov --cov-report=term
+
+  build-windows:
+    # Standalone executables for the lab PC (no Python needed there).
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: Build executables
+        run: uv run pyinstaller packaging/easyPUND.spec --noconfirm
+      - name: Check the console tools run (simulated bench)
+        shell: bash
+        run: |
+          dist/easyPUND-tools.exe --help
+          dist/easyPUND-tools.exe smoke --simulate --yes -q --out runs-ci --log-dir logs-ci
+          dist/easyPUND-tools.exe scpi SIM::AWG::INSTR --log-dir logs-ci -c "*IDN?"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: easyPUND-windows
+          path: |
+            dist/easyPUND.exe
+            dist/easyPUND-tools.exe
+          if-no-files-found: error
+
+  wheel:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build
+      - name: Install the wheel in a clean environment and import it
+        run: |
+          uv venv /tmp/wheeltest
+          uv pip install --python /tmp/wheeltest dist/*.whl
+          /tmp/wheeltest/bin/python -c "import easypund, easypund.cli.smoke; print(easypund.__version__)"
+          /tmp/wheeltest/bin/easyPUND-smoke --simulate --yes -q --out /tmp/r --log-dir /tmp/l
