@@ -1,0 +1,60 @@
+[project]
+name = "easypund"
+version = "0.1.0"
+description = "PUND measurements on ferroic capacitors with a Keysight 81150A AWG and a Tektronix MSO4-series oscilloscope"
+readme = "README.md"
+authors = [{ name = "easyPUND developers" }]
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "h5py>=3.16.0",
+    "numpy>=2.2.6",
+    "pandas>=2.3.3",
+    "pymeasure>=0.16.0",
+    "pyqtgraph>=0.14.0",
+    "pyside6-essentials>=6.12.1",
+    "pyvisa>=1.16.2",
+    "pyvisa-py>=0.8.1",
+    "pyyaml>=6.0.4",
+]
+
+[project.scripts]
+easyPUND = "easypund.app:main"
+easyPUND-smoke = "easypund.cli.smoke:main"
+easyPUND-scpi = "easypund.cli.scpi_console:main"
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pyinstaller>=6.22.3",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "pytest-qt>=4.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # allow Ω, µ etc. in strings/docs
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"
+addopts = "-ra"
+markers = ["gui: tests that need a Qt application (run offscreen)"]
+
+[tool.coverage.run]
+source = ["easypund"]
+omit = ["*/easypund/gui/*", "*/easypund/app.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

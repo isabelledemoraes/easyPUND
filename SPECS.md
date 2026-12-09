@@ -19,7 +19,7 @@ Repository: `easyPUND` (already created by the team). Code and this spec live th
 | Item | Detail |
 |---|---|
 | AWG | Keysight 81150A pulse/function/arbitrary/noise generator (14-bit, 2 GSa/s, 512 kSa arbitrary memory per channel, 2 channels), SCPI |
-| Scope | Tektronix (model to be confirmed — Open Question 1) |
+| Scope | Tektronix **MSO44** (4 analog channels, 12-bit ADC, per-channel 50 Ω / 1 MΩ termination, rear/front AUX trigger input) |
 | Sense circuit | 50 Ω series resistor (default), optional sense amplifier in parallel path |
 | Interfaces | GPIB now; LAN (VXI-11/TCPIP) soon. Both via VISA, transport is config not code |
 | OS | Windows lab PC primary; code stays cross-platform |
@@ -27,7 +27,7 @@ Repository: `easyPUND` (already created by the team). Code and this spec live th
 ## 4. Technology stack
 
 - **Python ≥ 3.10**, package `easyPUND`, managed with **uv** (`pyproject.toml` + committed `uv.lock` for reproducible environments; no `requirements.txt` drift, no conda needed).
-- **PyMeasure** — instrument base classes and `Adapter`/VISA layering. PyMeasure has **no 81150A driver** (its `Agilent33500` covers a different SCPI family), so the AWG driver is a new class `Keysight81150A(pymeasure.Instrument)` written from the 81150A User Guide / programming reference: user-defined waveform download (binary block), triggered burst mode, Sync Out A configuration for scope triggering, `*OPC` waits, `SYST:ERR?` checks. Scope: check `pymeasure.instruments.tektronix.*` (`TDS2000`, `TDS3000`, …) once the model is confirmed; otherwise write a new SCPI driver subclassing `pymeasure.Instrument`.
+- **PyMeasure** — instrument base classes and `Adapter`/VISA layering. PyMeasure ≥ 0.16 ships `Keysight81160A`, the sibling of the 81150A documented in the same User's Guide with the same SCPI tree, so the AWG driver is `Keysight81150A(Keysight81160A)`, overriding the 81150A limits (10 Vpp into 50 Ω on the high-voltage amplifier, 120 MHz) and adding what PUND needs: user-defined waveform download (binary block), triggered burst mode, Sync Out A configuration for scope triggering, `*OPC` waits, `SYST:ERR?` checks. Scope: PyMeasure has no MSO4-series driver, so a full driver `TektronixMSO4(pymeasure.Instrument)` (channels, acquisition, horizontal, trigger, data transfer, error/event queue) is written from the MSO4/5/6 programmer manual, cross-checked against the command tree in Tektronix's `tm_devices` package. Both drivers follow PyMeasure conventions (`control`/`measurement`, `Channel`, validators, `expected_protocol` tests) so they can be contributed upstream.
 - **PyVISA** (NI-VISA backend for GPIB; `pyvisa-py` fallback for LAN), **PySide6** + **pyqtgraph** for the GUI, **h5py** for storage, **numpy**, **pandas**, **pyyaml**.
 - **pytest** + PyMeasure mock-adapter pattern for hardware-free tests; **ruff** for lint/format.
 - **Standalone**: everything runs via `uv run easyPUND`; a build target produces a **standalone executable** (PyInstaller onefile) so the lab PC needs no Python installation.
@@ -57,7 +57,7 @@ GUI (PySide6)  →  Measurement Engine (QThread worker, state machine)
 **Configuration**
 - FR-4 PUND waveform parameters: high/low level (V), pulse width, rise/fall time, inter-pulse delay, number of pulse pairs (2 = classic PUND), optional primer pulses, tail time, AWG sample clock. Live preview plot computed in software before any hardware contact. Validation must enforce 81150A limits: sample clock ≤ 2 GSa/s, waveform length ≤ 512 kSa per channel, 14-bit vertical quantization (minimum resolvable step must be checked against expected currents), and output amplitude within the instrument's range for the configured load.
 - FR-5 Channel mapping: per-channel enable, role assignment (`drive`, `sense_resistor`, `sense_amp`), probe attenuation, vertical scale (auto-estimated from expected amplitude with margin, or manual), timebase auto-computed to cover the full train, acquisition mode (sample / high-res / average N), trigger source (AWG trigger-out or channel edge) and level.
-- FR-6 Calibration parameters: `R_sense = 50 Ω` (default, editable), sense-amplifier transimpedance gain [V/A] (when used), AWG output load setting (`awg_output_load_ohm`, default 50 — the 81150A amplitude is specified into 50 Ω; into a high-impedance load the actual output is larger, so the load assumption must be recorded and the voltage at the sample computed from the actual divider, not from the AWG amplitude setting), electrode area, film thickness, AWG-trigger-out → pulse-start delay (scope pre/post-trigger), sign conventions.
+- FR-6 Calibration parameters: `R_sense = 50 Ω` (default, editable), sense-amplifier transimpedance gain [V/A] (when used), AWG output load setting (`awg_output_load_ohm`, default 50 — the 81150A amplitude is specified into 50 Ω; into a high-impedance load the actual output is larger, so the load assumption must be recorded and the voltage at the sample computed from the actual divider, not from the AWG amplitude setting), scope input termination per channel (`termination_ohm`, 50 Ω or 1 MΩ — a 50 Ω scope input in parallel with the 50 Ω sense resistor halves the sensed voltage, so it is recorded and used in the current calculation), electrode area, film thickness, AWG-trigger-out → pulse-start delay (scope pre/post-trigger), sign conventions.
 - FR-7 Sample/run metadata: sample ID, operator, notes, temperature (manual entry in v1), timestamp.
 - FR-8 Safety limits: max |voltage|, max pulse width, max duty cycle, and **max power dissipated in the sense resistor** (`P = V_R²/R` — warn/error against the resistor's rating, default 0.5 W). First run of a session requires explicit confirmation; Abort always available.
 - FR-9 Save/load configuration as YAML; last-used config auto-restored.
@@ -69,7 +69,7 @@ GUI (PySide6)  →  Measurement Engine (QThread worker, state machine)
 
 **Data**
 - FR-13 HDF5 layout — see §8 (schema is normative).
-- FR-14 CSV export: leading `# key: value` comment block mirroring root + run metadata, then columns `time_s, ch1_V, ch2_V, ch3_V, i_used_A, charge_C`.
+- FR-14 CSV export: leading `# key: value` comment block mirroring root + run metadata, then columns `time_s`, one `ch<N>_V` per enabled channel (MSO44: up to 4), `i_used_A, charge_C`.
 - FR-15 No data loss on crash: config + raw data written before derived data; HDF5 written to `<name>.h5.part` then renamed.
 
 **Error handling**
@@ -112,7 +112,8 @@ GUI (PySide6)  →  Measurement Engine (QThread worker, state machine)
 │   │     n_channels (int)
 │   │     ch<N>/role          "drive" | "sense_resistor" | "sense_amp"
 │   │     ch<N>/enabled       (bool)
-│   │     ch<N>/probe_attenuation, vertical_scale_v, offset_v, coupling
+│   │     ch<N>/probe_attenuation, vertical_scale_v, offset_v, coupling,
+│   │     ch<N>/termination_ohm  (50 | 1e6; added in 1.0.0, non-breaking)
 │   │     timebase_s, acq_mode ("sample"|"hires"|"average"), average_n
 │   │     trigger_source ("awg_trigger_out"|"edge"), trigger_level_v,
 │   │     pre_trigger_s, post_trigger_s
@@ -147,6 +148,8 @@ GUI (PySide6)  →  Measurement Engine (QThread worker, state machine)
 │
 ├─ /derived                          computed post-acquisition
 │   ├─ v_sample                 (f8) [V]  = drive_v − i_used × R_sense
+│   │                                     (drive probe on the AWG side of the
+│   │                                      sample + R_sense pair, see README)
 │   ├─ i_used                   (f8) [A]  the current selected by
 │   │                                     /config/calibration/current_source
 │   ├─ i_sense_resistor         (f8) [A]  (only if that channel enabled)
@@ -172,6 +175,7 @@ Rules: every dataset carries `unit` attrs where physical; `/raw` must exist even
 ## 10. Open questions
 
 1. **Exact scope model** (user confirming Monday) → decides whether PyMeasure's Tek drivers fit or a new driver is needed; M3 has a checkpoint => After checking, the oscilloscope model is a Tektronix MSO44 which is not implemented in pymeasure. Two options possible: re-implement an instrument in pymeasure to offer full control of that oscilloscope, or use tektronix python libraries, i.e. tm_devices+tm_data_types or TekHSI.
+   **Decision:** write a full PyMeasure driver for the MSO4 series (GPIB-compatible, fits the driver registry and mock testing, upstreamable to PyMeasure), using `tm_devices`' generated command tree as a syntax reference. TekHSI is LAN-only and is not used.
 2. 50 Ω resistor power rating (default assumed 0.5 W for safety validation).
 3. Sense amplifier model and its gain setting (fixed or programmable? affects metadata and possibly a driver). -> The amplifier is still getting built but we target roughly a x100 transimpedance amplifier gain.
 4. Probe types/attenuation factors in use.
@@ -199,7 +203,7 @@ Work in milestones; each has deliverables and acceptance criteria; commit per mi
 - ✅ SCPI sequence matches the 81150A programming reference; discovery test passes with simulated resources.
 
 **M3 — Instrument layer: oscilloscope driver**
-- **Checkpoint: wait for the confirmed scope model.** If PyMeasure covers it, subclass; else write `TektronixPundScope(Instrument)`: single-sequence acquisition, trigger/channel/probe config, timebase, `WFMOutpre` setup, preamble parsing, binary `CURVe?` fetch → `(t, v)` arrays, `shutdown_safe()`.
+- Scope model confirmed: MSO44 → write `TektronixMSO4(Instrument)`: single-sequence acquisition, trigger/channel/probe config, timebase, `WFMOutpre` setup, preamble parsing, binary `CURVe?` fetch → `(t, v)` arrays, `shutdown_safe()`.
 - Mock adapter + `SimulatedScope` returning synthetic PUND transients (switching current + capacitive spike).
 - ✅ Round-trip test (simulated scope → driver → arrays identical to source); binary encode/decode explicitly tested.
 
@@ -238,3 +242,10 @@ Work in milestones; each has deliverables and acceptance criteria; commit per mi
 - Never put SCPI strings outside `instrument/`; never do instrument I/O outside the engine thread.
 - GPIB vs LAN is configuration only (VISA resource strings) — the LAN migration must not require code changes.
 
+
+## 11. Implementation notes (agreed during build)
+
+- **81150A arbitrary sample rate**: the instrument has no direct sample-clock command for user waveforms; the waveform is played at `FREQ = sample_rate / n_points`. The app sets the frequency from the requested sample rate and records the effective sample rate (`n_points × FREQ?`) actually applied.
+- **81150A DAC scaling**: the designed waveform is mapped to the full ±8191 DAC range with `VOLT:HIGH = max(v)`, `VOLT:LOW = min(v)` so the whole 14-bit range is used; the quantization step `(high − low)/16382` is reported by validation.
+- **Wiring convention**: the `drive` channel probes the node between the AWG output and the sample; the sample's other electrode goes to `R_sense` to ground, which the `sense_resistor` channel probes. Hence `v_sample = drive_v − i × R_sense`.
+- **Hardware debugging**: every SCPI command/response is logged (DEBUG, toggleable); `easyPUND-smoke` runs the measurement step by step with optional pauses; `easyPUND-scpi` is an interactive SCPI console with error-queue display. Commands not yet verified on hardware are listed in `docs/hardware-bringup.md`.
