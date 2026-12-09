@@ -485,7 +485,7 @@ class TektronixMSO4(SCPIMixin, Instrument):
         while self.acquisition_running:
             if should_stop():
                 return False
-            if time.monotonic() > t_end:
+            if time.monotonic() >= t_end:
                 raise TimeoutError(f"Acquisition not complete after {timeout} s")
             time.sleep(poll)
         return True

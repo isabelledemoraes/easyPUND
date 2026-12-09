@@ -161,7 +161,7 @@ class InstrumentController:
                 raise AbortRequested(description)
             if done():
                 return
-            if time.monotonic() > t_end:
+            if time.monotonic() >= t_end:
                 raise InstrumentError(self.name, description, f"not finished after {timeout_s:g} s")
             time.sleep(poll_s)
 

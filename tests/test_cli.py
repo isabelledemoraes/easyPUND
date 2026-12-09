@@ -73,9 +73,10 @@ def test_console_shows_errors_next_to_command(tmp_path):
     assert lines[-1].strip().startswith("1.2")
     con.execute(":NOPE?")
     assert any("ERROR" in ln and "-113" in ln for ln in lines)
-    script = tmp_path / "cmds.txt"
+    script = tmp_path / "dir with space" / "cmds.txt"
+    script.parent.mkdir()
     script.write_text("# comment\n*IDN?\n!check off\n")
-    con.execute(f"!run {script}")
+    con.execute(f'!run "{script}"')
     assert not con.check
     assert con.execute("!quit") is False
 

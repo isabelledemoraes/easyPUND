@@ -32,7 +32,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import logging
-import shlex
 import sys
 import time
 from pathlib import Path
@@ -147,10 +146,12 @@ class Console:
         return True
 
     def _meta(self, text: str) -> bool:
-        parts = shlex.split(text)
+        # split once only: file paths may contain spaces and Windows backslashes
+        parts = text.strip().split(None, 1)
         if not parts:
             return True
-        cmd, args = parts[0].lower(), parts[1:]
+        cmd = parts[0].lower()
+        args = [parts[1].strip().strip('"')] if len(parts) > 1 else []
         if cmd in ("q", "quit", "exit"):
             return False
         if cmd == "help":
