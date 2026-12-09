@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+import sys
 from pathlib import Path
 
 LOG_FORMAT = "%(asctime)s.%(msecs)03d %(levelname)-7s %(threadName)-12s %(name)s: %(message)s"
@@ -70,7 +71,7 @@ def setup_logging(
     fh._easypund = True  # type: ignore[attr-defined]
     root.addHandler(fh)
 
-    if console:
+    if console and sys.stderr is not None:  # None in a windowed (no console) build
         ch = logging.StreamHandler()
         ch.setLevel(level)
         ch.setFormatter(fmt)

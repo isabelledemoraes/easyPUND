@@ -89,3 +89,17 @@ def test_console_scope_wave_and_main(tmp_path, capsys):
     rc = scpi_console.main(["SIM::SCOPE::INSTR", "--log-dir", str(tmp_path), "-c", "*IDN?"])
     assert rc == 0 and "MSO44" in capsys.readouterr().out
     assert scpi_console.is_query("CH1:SCA?") and not scpi_console.is_query("CH1:SCA 1")
+
+
+def test_utf8_console_on_legacy_codepage(monkeypatch):
+    import io
+    import sys
+
+    from easypund.cli import utf8_console
+
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    utf8_console()
+    print("50 Ω, 2 µs")
+    sys.stdout.flush()
+    assert "Ω".encode() in raw.getvalue()

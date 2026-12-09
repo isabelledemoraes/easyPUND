@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from easypund.cli import utf8_console
 from easypund.instrument.base import Identity
 from easypund.instrument.discovery import lookup, make_adapter
 from easypund.logging_setup import setup_logging
@@ -214,6 +215,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    utf8_console()
     args = parse_args(sys.argv[1:] if argv is None else argv)
     log_file = setup_logging(args.log_dir, level=logging.WARNING, scpi=True)
     try:

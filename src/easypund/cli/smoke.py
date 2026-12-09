@@ -20,6 +20,7 @@ import sys
 import threading
 from pathlib import Path
 
+from easypund.cli import utf8_console
 from easypund.config import AppConfig
 from easypund.engine.runner import EngineCallbacks, PundRun, State
 from easypund.engine.session import InstrumentSession
@@ -111,6 +112,7 @@ def ask(prompt: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    utf8_console()
     args = parse_args(sys.argv[1:] if argv is None else argv)
     log_file = setup_logging(
         args.log_dir, level=logging.WARNING if args.quiet else logging.DEBUG, scpi=True
