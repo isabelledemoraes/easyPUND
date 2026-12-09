@@ -243,4 +243,4 @@ def test_unwritable_output_dir_touches_no_hardware(cfg, session, tmp_path):
     assert r.status == "error"
     assert State.CONFIG_AWG not in r.states
     new = session.bench.awg.history[before:]
-    assert all("OUTP" in c and c.rstrip().endswith("0") or "?" in c for c in new), new
+    assert all(("OUTP" in c and c.rstrip().endswith("0")) or "?" in c for c in new), new
