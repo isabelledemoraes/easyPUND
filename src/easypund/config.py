@@ -219,6 +219,10 @@ class InstrumentsConfig:
     timeout_ms: int = 5000
     log_scpi: bool = True  # SCPI traffic at DEBUG level
     simulate: bool = False  # use the built-in simulated instruments
+    # Escape hatch for hardware bring-up: raw SCPI lines sent after the normal
+    # configuration (and before the error-queue check). Keep empty in normal use.
+    awg_extra_commands: list[str] = field(default_factory=list)
+    scope_extra_commands: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -302,6 +306,12 @@ def _coerce(type_str: str, val: Any, where: str) -> Any:
     base = type_str.replace("| None", "").strip()
     if base == "str":
         return "" if val is None else str(val)
+    if base == "list[str]":
+        if val is None:
+            return []
+        if not isinstance(val, (list, tuple)):
+            raise ValueError(f"'{where}' must be a list of strings")
+        return [str(v) for v in val]
     if val is None or (isinstance(val, str) and val.strip().lower() in ("", "none", "null")):
         if optional:
             return None
